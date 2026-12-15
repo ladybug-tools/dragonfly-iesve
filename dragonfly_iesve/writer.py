@@ -2,12 +2,37 @@
 """Write a gem file from a Dragonfly model."""
 from __future__ import division
 
+import math
+
+from ladybug_geometry.geometry2d import Vector2D
 from ladybug_geometry.geometry3d import Polyface3D
 from honeybee.units import parse_distance_string
 from honeybee.facetype import Floor, RoofCeiling, face_types
 from honeybee.room import Room as HBRoom
+from dragonfly.room2d import Room2D
 from honeybee_iesve.writer import model_to_gem as hb_model_to_gem
 from honeybee_iesve.writer import _convert_room_ids
+
+
+def _has_non_orthogonal_segments(room, tolerance):
+    """Check whether a Room2D has any wall segments not orthogonal to XY axes.
+
+    Args:
+        room: A dragonfly Room2D object.
+        tolerance: The minimum difference between coordinate values at
+            which point segments are considered perfectly vertical
+            or horizontal.
+
+    Returns:
+        True if any wall segment of the Room2D is not orthogonal with the
+        XY coordinate system within the angle tolerance; False otherwise.
+    """
+    for seg in room.floor_segments_2d:
+        min_pt, max_pt = seg.min, seg.max
+        if max_pt.x - min_pt.x < tolerance or max_pt.y - min_pt.y < tolerance:
+            continue
+        return True
+    return False
 
 
 def model_to_hb_iesve(model, use_multiplier=True, exclude_plenums=False, merge_method='None'):
@@ -45,9 +70,47 @@ def model_to_hb_iesve(model, use_multiplier=True, exclude_plenums=False, merge_m
         A Honeybee Model derived from the input Dragonfly Model and a dictionary
         of room identifiers mapped to the new IESVE compatible IDs.
     """
-    # translate the model to honeybee
-    tol = model.tolerance
+    # intersect any Room2Ds with non-orthogonal wall segments across each building
+    model.tolerance = tol = parse_distance_string('0.0001m', model.units)
     p_tol = parse_distance_string('0.01m', model.units)
+    model = model.duplicate()
+    for bldg in model.buildings:
+        non_ortho_rooms, room_locs = [], []
+        for s_i, story in enumerate(bldg.unique_stories):
+            for r_i, room in enumerate(story.room_2ds):
+                if _has_non_orthogonal_segments(room, tol):
+                    non_ortho_rooms.append(room)
+                    room_locs.append((s_i, r_i))
+        if len(non_ortho_rooms) > 1:
+            int_rooms = Room2D.intersect_adjacency(non_ortho_rooms, tol)
+            story_rooms = {}
+            for (s_i, r_i), orig_r, new_r in zip(room_locs, non_ortho_rooms, int_rooms):
+                if len(new_r) != len(orig_r):
+                    if s_i not in story_rooms:
+                        story_rooms[s_i] = list(bldg.unique_stories[s_i].room_2ds)
+                    story_rooms[s_i][r_i] = new_r
+            for s_i, rooms in story_rooms.items():
+                story = bldg.unique_stories[s_i]
+                air_segs = [
+                    seg for rm in story.room_2ds if rm._air_boundaries is not None
+                    for seg, is_ab in zip(rm.floor_segments_2d, rm._air_boundaries)
+                    if is_ab
+                ]
+                story.room_2ds = rooms
+                if len(air_segs) != 0 or str(merge_method).lower() != 'none':
+                    story.reset_adjacency()
+                    for rm in story.room_2ds:
+                        rm._air_boundaries = None
+                    story.solve_room_2d_adjacency(tol)
+                    if len(air_segs) != 0:
+                        story.set_adjacent_air_boundary(
+                            guide_lines=air_segs, tolerance=tol)
+
+    # convert the model to meters and snap all Room2D vertices to the nearest 0.1mm
+    for room in model.room_2ds:
+        room.snap_to_grid(tol)
+
+    # translate the model to honeybee
     hb_model = model.to_honeybee(
         'District', use_multiplier=use_multiplier, exclude_plenums=exclude_plenums,
         solve_ceiling_adjacencies=False, merge_method=merge_method,
