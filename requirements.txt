@@ -1,2 +1,2 @@
-dragonfly-core>=1.65.3
+dragonfly-core>=1.77.46
 honeybee-iesve==0.1.0

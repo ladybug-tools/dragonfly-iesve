@@ -35,6 +35,57 @@ def _has_non_orthogonal_segments(room, tolerance):
     return False
 
 
+def _group_by_vertical_overlap(rooms, room_locs, tolerance):
+    """Group Room2Ds according to whether they vertically overlap with one another.
+
+    Two Room2Ds are considered vertically overlapping when the overlap between
+    their [floor_elevation, ceiling_elevation] ranges is greater than the
+    tolerance. Groups are formed transitively so that a taller room (such as
+    a double-height space) bridges all rooms whose vertical ranges it overlaps.
+
+    Args:
+        rooms: A list of dragonfly Room2D objects.
+        room_locs: A list of (story_index, room_index) tuples corresponding to
+            the input rooms.
+        tolerance: The minimum vertical overlap distance required for two
+            Room2Ds to be considered vertically overlapping.
+
+    Returns:
+        A list of (group_rooms, group_locs) tuples, one for each
+        vertically-overlapping group of Room2Ds.
+    """
+    paired = sorted(
+        zip(rooms, room_locs),
+        key=lambda item: (item[0].floor_elevation, item[0].ceiling_elevation)
+    )
+    groups = []
+    cur_rooms, cur_locs = [], []
+    cur_max_ceil = None
+
+    for room, loc in paired:
+        if room.ceiling_elevation - room.floor_elevation <= tolerance:
+            groups.append(([room], [loc]))
+            continue
+        if not cur_rooms:
+            cur_rooms = [room]
+            cur_locs = [loc]
+            cur_max_ceil = room.ceiling_elevation
+        elif room.floor_elevation < cur_max_ceil - tolerance:
+            cur_rooms.append(room)
+            cur_locs.append(loc)
+            if room.ceiling_elevation > cur_max_ceil:
+                cur_max_ceil = room.ceiling_elevation
+        else:
+            groups.append((cur_rooms, cur_locs))
+            cur_rooms = [room]
+            cur_locs = [loc]
+            cur_max_ceil = room.ceiling_elevation
+
+    if cur_rooms:
+        groups.append((cur_rooms, cur_locs))
+    return groups
+
+
 def model_to_hb_iesve(model, use_multiplier=True, exclude_plenums=False, merge_method='None'):
     """Generate a Honeybee Model ready to be translated to IESVE from a Dragonfly Model.
 
@@ -70,41 +121,54 @@ def model_to_hb_iesve(model, use_multiplier=True, exclude_plenums=False, merge_m
         A Honeybee Model derived from the input Dragonfly Model and a dictionary
         of room identifiers mapped to the new IESVE compatible IDs.
     """
-    # intersect any Room2Ds with non-orthogonal wall segments across each building
+    # gather model properties and make a copy of the model to avoid editing the input
     model.tolerance = tol = parse_distance_string('0.0001m', model.units)
     p_tol = parse_distance_string('0.01m', model.units)
     model = model.duplicate()
+
+    # intersect any Room2Ds with non-orthogonal wall segments across each building
     for bldg in model.buildings:
+        # gather all of the rooms that have non-orthogonal wall segments
         non_ortho_rooms, room_locs = [], []
         for s_i, story in enumerate(bldg.unique_stories):
             for r_i, room in enumerate(story.room_2ds):
                 if _has_non_orthogonal_segments(room, tol):
                     non_ortho_rooms.append(room)
                     room_locs.append((s_i, r_i))
+
         if len(non_ortho_rooms) > 1:
-            int_rooms = Room2D.intersect_adjacency(non_ortho_rooms, tol)
-            story_rooms = {}
-            for (s_i, r_i), orig_r, new_r in zip(room_locs, non_ortho_rooms, int_rooms):
-                if len(new_r) != len(orig_r):
-                    if s_i not in story_rooms:
-                        story_rooms[s_i] = list(bldg.unique_stories[s_i].room_2ds)
-                    story_rooms[s_i][r_i] = new_r
-            for s_i, rooms in story_rooms.items():
-                story = bldg.unique_stories[s_i]
-                air_segs = [
-                    seg for rm in story.room_2ds if rm._air_boundaries is not None
-                    for seg, is_ab in zip(rm.floor_segments_2d, rm._air_boundaries)
-                    if is_ab
-                ]
-                story.room_2ds = rooms
-                if len(air_segs) != 0 or str(merge_method).lower() != 'none':
-                    story.reset_adjacency()
-                    for rm in story.room_2ds:
-                        rm._air_boundaries = None
-                    story.solve_room_2d_adjacency(tol)
-                    if len(air_segs) != 0:
-                        story.set_adjacent_air_boundary(
-                            guide_lines=air_segs, tolerance=tol)
+            # group the non-orthogonal rooms by vertical overlap
+            room_groups = _group_by_vertical_overlap(non_ortho_rooms, room_locs, tol)
+            for grp_rooms, grp_locs in room_groups:
+                if len(grp_rooms) < 2:
+                    continue
+                # intersect the non-orthogonal segments of rooms with one another
+                int_rooms = Room2D.intersect_adjacency(
+                    grp_rooms, tol, non_ortho_only=True
+                )
+                # update the rooms of each story after intersection
+                story_rooms = {}
+                for (s_i, r_i), orig_r, new_r in zip(grp_locs, grp_rooms, int_rooms):
+                    if len(new_r) != len(orig_r):
+                        if s_i not in story_rooms:
+                            story_rooms[s_i] = list(bldg.unique_stories[s_i].room_2ds)
+                        story_rooms[s_i][r_i] = new_r
+                for s_i, rooms in story_rooms.items():
+                    story = bldg.unique_stories[s_i]
+                    air_segs = [
+                        seg for rm in story.room_2ds if rm._air_boundaries is not None
+                        for seg, is_ab in zip(rm.floor_segments_2d, rm._air_boundaries)
+                        if is_ab
+                    ]
+                    story.room_2ds = rooms
+                    if len(air_segs) != 0 or str(merge_method).lower() != 'none':
+                        story.reset_adjacency()
+                        for rm in story.room_2ds:
+                            rm._air_boundaries = None
+                        story.solve_room_2d_adjacency(tol)
+                        if len(air_segs) != 0:
+                            story.set_adjacent_air_boundary(
+                                guide_lines=air_segs, tolerance=tol)
 
     # convert the model to meters and snap all Room2D vertices to the nearest 0.1mm
     for room in model.room_2ds:
