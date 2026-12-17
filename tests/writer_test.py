@@ -228,7 +228,7 @@ def test_non_orthogonal_vertical_overlap_grouping():
          Story('S3', [s3_main])]
     )
     bldg.rotate_xy(30, Point3D(0, 0, 0))
-    model = Model('StackedModel', [bldg], tolerance=0.01, angle_tolerance=1.0)
+    model = Model('StackedModel', [bldg], tolerance=0.0001, angle_tolerance=1.0)
     hb_model, id_map = model_to_hb_iesve(model)
 
     # S1_Main is split ONLY by S1_A/S1_B (7 faces, not 8 from S2_A/S2_B)
@@ -268,7 +268,7 @@ def test_non_orthogonal_vertical_overlap_grouping():
          Story('BS3', [s3_top])]
     )
     bldg_bridge.rotate_xy(30, Point3D(0, 0, 0))
-    model_bridge = Model('BridgeModel', [bldg_bridge], tolerance=0.01, angle_tolerance=1.0)
+    model_bridge = Model('BridgeModel', [bldg_bridge], tolerance=0.0001, angle_tolerance=1.0)
     hb_bridge, id_map_bridge = model_to_hb_iesve(model_bridge)
 
     # Atrium is split at (10, 10) by S2_Left/S2_Right (7 faces)
@@ -294,7 +294,7 @@ def test_non_orthogonal_vertical_overlap_grouping():
                     Point3D(20, 20, 3), Point3D(10, 20, 3))), 3)
         b = Building('TolBldg', [Story('TS1', [lower]), Story('TS2', [upper_a, upper_b])])
         b.rotate_xy(30, Point3D(0, 0, 0))
-        return Model('TolModel', [b], tolerance=0.01, angle_tolerance=1.0)
+        return Model('TolModel', [b], tolerance=0.0001, angle_tolerance=1.0)
 
     # Overlap of 0.00005m <= tol (0.0001m): NOT vertically overlapping
     hb_within, id_map_within = model_to_hb_iesve(_make_overlap_model(3.00005))

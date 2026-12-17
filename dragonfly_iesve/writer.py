@@ -2,9 +2,6 @@
 """Write a gem file from a Dragonfly model."""
 from __future__ import division
 
-import math
-
-from ladybug_geometry.geometry2d import Vector2D
 from ladybug_geometry.geometry3d import Polyface3D
 from honeybee.units import parse_distance_string
 from honeybee.facetype import Floor, RoofCeiling, face_types
@@ -122,7 +119,9 @@ def model_to_hb_iesve(model, use_multiplier=True, exclude_plenums=False, merge_m
         of room identifiers mapped to the new IESVE compatible IDs.
     """
     # gather model properties and make a copy of the model to avoid editing the input
-    model.tolerance = tol = parse_distance_string('0.0001m', model.units)
+    iesve_tol = parse_distance_string('0.0001m', model.units)
+    tol = iesve_tol * int(model.tolerance / iesve_tol)
+    tol = iesve_tol if tol < iesve_tol else tol
     p_tol = parse_distance_string('0.01m', model.units)
     model = model.duplicate()
 
