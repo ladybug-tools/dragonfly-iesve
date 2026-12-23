@@ -51,6 +51,7 @@ class ModelIesveProperties(object):
 
         # perform checks for key dragonfly model schema rules
         msgs.append(self.host.check_degenerate_room_2ds(tol, False, detailed))
+        msgs.append(self.check_degenerate_wall_segments(tol, False, detailed))
         msgs.append(self.host.check_self_intersecting_room_2ds(tol, False, detailed))
         msgs.append(self.host.check_plenum_depths(tol, False, detailed))
         msgs.append(self.host.check_window_parameters_valid(tol, False, detailed))
@@ -68,6 +69,80 @@ class ModelIesveProperties(object):
         if raise_exception and len(full_msgs) != 0:
             raise ValueError(full_msg)
         return full_msg
+
+    def check_degenerate_wall_segments(
+        self, tolerance=None, raise_exception=True, detailed=False
+    ):
+        """Check that Room2Ds do not have walls between model tolerance and 1mm in length.
+
+        Args:
+            tolerance: The minimum difference between the coordinate values of two
+                vertices at which they can be considered equivalent. If None, the
+                Model tolerance will be used. (Default: None).
+            raise_exception: Boolean to note whether a ValueError should be raised
+                if there are degenerate wall segments. (Default: True).
+            detailed: Boolean for whether the returned object is a detailed list of
+                dicts with error info or a string with a message. (Default: False).
+
+        Returns:
+            A string with the message or a list with a dictionary if detailed is True.
+        """
+        tolerance = self.host.tolerance if tolerance is None else tolerance
+        detailed = False if raise_exception else detailed
+        msgs = []
+        iesve_tol = parse_distance_string('1cm', self.host.units)
+        if tolerance < iesve_tol:
+            for room in self.host.room_2ds:
+                msg = self._check_degenerate_walls(room, tolerance, False, detailed)
+                if detailed:
+                    msgs.extend(msg)
+                elif msg != '':
+                    msgs.append(msg)
+        if detailed:
+            return msgs
+        full_msg = '\n'.join(msgs)
+        if raise_exception and len(msgs) != 0:
+            raise ValueError(full_msg)
+        return full_msg
+
+    def _check_degenerate_walls(
+        self, room, tolerance=0.0001, raise_exception=True, detailed=False
+    ):
+        """Check whether the Room2D has degenerate walls.
+
+        Args:
+            tolerance: The minimum difference between the coordinate values of two
+                vertices at which they can be considered equivalent. (Default: 0.0001,
+                suitable for objects in meters).
+            raise_exception: Boolean to note whether a ValueError should be raised
+                if there are degenerate wall segments. (Default: True).
+            detailed: Boolean for whether the returned object is a detailed list of
+                dicts with error info or a string with a message. (Default: False).
+
+        Returns:
+            A string with the message or a list with a dictionary if detailed is True.
+        """
+        iesve_tol = parse_distance_string('1cm', self.host.units)
+        degenerate_walls = []
+        for seg in room.floor_segments:
+            if tolerance < seg.length < iesve_tol:
+                degenerate_walls.append(seg)
+
+        if len(degenerate_walls) != 0:
+            plural = 's' if len(degenerate_walls) > 1 else ''
+            msg = 'Room "{}" has {} degenerate{} wall that is smaller ' \
+                'than 10 mm.'.format(room.display_name, len(degenerate_walls), plural)
+            if raise_exception:
+                raise ValueError(msg)
+            full_msg = room._validation_message_child(
+                msg, room, detailed, '100101',
+                error_type='Degenerate Room Geometry')
+            if detailed:
+                return [full_msg]
+            if raise_exception:
+                raise ValueError(full_msg)
+            return full_msg
+        return [] if detailed else ''
 
     def to_dict(self):
         """Return Model IES-VE properties as a dictionary."""
