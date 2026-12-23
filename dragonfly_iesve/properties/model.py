@@ -122,22 +122,31 @@ class ModelIesveProperties(object):
         Returns:
             A string with the message or a list with a dictionary if detailed is True.
         """
+        # count the number of degenerate walls
         iesve_tol = parse_distance_string('1cm', self.host.units)
         degenerate_walls = []
         for seg in room.floor_segments:
             if tolerance < seg.length < iesve_tol:
                 degenerate_walls.append(seg)
-
+        # report the error if any were found
         if len(degenerate_walls) != 0:
-            plural = 's' if len(degenerate_walls) > 1 else ''
-            msg = 'Room "{}" has {} degenerate{} wall that is smaller ' \
-                'than 10 mm.'.format(room.display_name, len(degenerate_walls), plural)
+            if len(degenerate_walls) > 1:
+                plural, p_verb = 's', 'are'
+            else:
+                plural, p_verb = '', 'is'
+            msg = 'Room "{}" has {} wall{} that {} smaller than the IESVE adjacency ' \
+                'tolerance (10 mm).\nThis is may cause cases of intersecting rooms ' \
+                'during adjacency solving.'.format(
+                    room.display_name, len(degenerate_walls), plural, p_verb
+                )
             if raise_exception:
                 raise ValueError(msg)
             full_msg = room._validation_message_child(
-                msg, room, detailed, '100101',
-                error_type='Degenerate Room Geometry')
+                msg, room, detailed, '040101',
+                error_type='Tiny Wall Geometry'
+            )
             if detailed:
+                full_msg['helper_geometry'] = [seg.to_dict() for seg in degenerate_walls]
                 return [full_msg]
             if raise_exception:
                 raise ValueError(full_msg)
